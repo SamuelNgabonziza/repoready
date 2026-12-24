@@ -3,7 +3,7 @@ import {
   analyze, shouldReadText, isIgnoredPath, toMarkdown, SEVERITIES,
   type Report, type ProjectFile, type Severity,
 } from './lib/analyzer';
-import { buildSample, SAMPLE_NAME } from './lib/sample';
+import { buildSample, buildCleanSample, SAMPLE_NAME, CLEAN_NAME } from './lib/sample';
 
 const SEV_STYLE: Record<Severity, { label: string; chip: string; bar: string }> = {
   critical: { label: 'Critical', chip: 'bg-red-500/15 text-red-300 ring-red-400/40', bar: 'bg-red-400' },
@@ -106,7 +106,13 @@ export default function App() {
               onClick={() => run(buildSample(), SAMPLE_NAME)}
               className="min-h-[44px] rounded-xl border border-cyan-400/50 px-5 font-semibold text-cyan-200 transition hover:bg-cyan-400/10 active:scale-95"
             >
-              Load sample project
+              Load demo project (with dummy secrets)
+            </button>
+            <button
+              onClick={() => run(buildCleanSample(), CLEAN_NAME)}
+              className="min-h-[44px] rounded-xl border border-cyan-400/50 px-5 font-semibold text-cyan-200 transition hover:bg-cyan-400/10 active:scale-95"
+            >
+              Load clean sample
             </button>
             <input
               ref={input}

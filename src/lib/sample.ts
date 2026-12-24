@@ -7,6 +7,20 @@ const fakePass = 'hunter2' + 'hunter2';
 const f = (path: string, content: string): ProjectFile => ({ path, size: content.length, content });
 
 export const SAMPLE_NAME = 'sample-student-app (built-in demo)';
+export const CLEAN_NAME = 'clean-student-app (built-in clean sample)';
+
+export function buildCleanSample(): ProjectFile[] {
+  return [
+    f('README.md', '# Clean app\n\nRun with npm install and npm run dev.\n'),
+    f('LICENSE', 'MIT License'),
+    f('.gitignore', 'node_modules/\ndist/\n.env\n.env.*\n!.env.example\n'),
+    f('.env.example', 'API_TOKEN=\n'),
+    f('package.json', JSON.stringify({ name: 'clean-app', scripts: { dev: 'vite', build: 'vite build' }, dependencies: { react: '^18.3.1' } }, null, 2)),
+    f('package-lock.json', '{}'),
+    f('src/index.ts', 'const token = process.env.API_TOKEN;\nconst apiKey = import.meta.env.VITE_KEY;\n'),
+    f('tsconfig.json', '{}'),
+  ];
+}
 
 export function buildSample(): ProjectFile[] {
   return [
