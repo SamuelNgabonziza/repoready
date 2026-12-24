@@ -22,6 +22,28 @@ RepoReady is a **screening tool, not a complete security audit**.
 - `.gitignore` missing `.env` or `node_modules`
 - `package.json` problems: invalid JSON, no build/dev script, no name, no lockfile; missing `tsconfig.json` for TypeScript
 
+## Built-in samples
+
+- **Demo project (with dummy secrets):** fake, non-working credentials that trigger the checks, so you can see a full report.
+- **Clean sample:** a well-prepared project that should produce no findings, useful for verifying there are no false alarms.
+
+## Privacy and redaction
+
+Files are read with the browser File API and analysed in memory. Nothing is uploaded and there are no network calls. The analyzer records only the rule that matched, the file path and the line number. It never stores or exports the matched text.
+
+## Tests
+
+`npm test` covers detection of known secret formats, false positives (placeholders, environment-variable references, identifiers), redaction (no secret value in the report or the Markdown export), ignored dependency folders, oversized files and the clean sample.
+
+## Publish to GitHub
+
+```bash
+git init && git add . && git commit -m "RepoReady"
+git branch -M main
+git remote add origin https://github.com/<you>/repoready.git
+git push -u origin main
+```
+
 ## Run it
 
 ```bash
