@@ -2,7 +2,7 @@
 
 A pre-publish checklist for students putting a project on GitHub. Pick a project folder (or load the built-in sample) and RepoReady screens it for common mistakes, then lets you download a redacted Markdown checklist.
 
-**Everything runs locally in the browser.** No files are uploaded, there is no backend, no login, and secret values are never shown, logged or exported. Only file paths and line numbers are reported.
+**Everything runs locally in the browser.** RepoReady scans only the local files you select. It does not scan Git history or repository contents on GitHub. No files are uploaded, there is no backend, no login, and secret values are never shown, stored or exported. Only file paths and line numbers are reported.
 
 ## Important limitations
 
@@ -11,7 +11,7 @@ RepoReady is a **screening tool, not a complete security audit**.
 - It uses pattern matching, so it misses secrets with unusual formats and may flag harmless values.
 - It only reads text files up to 512 KB. Larger files and binaries are skipped.
 - Dependency and build folders (`node_modules`, `.git`, `dist`, `build`, `.next`, `venv`, and similar) are ignored.
-- It does not scan Git history. A secret committed earlier stays exposed until you rotate it.
+- It scans selected local files only, not Git history. A secret committed earlier stays exposed until you rotate it.
 - A clean result does not mean your project is safe.
 
 ## What it checks
@@ -29,7 +29,7 @@ RepoReady is a **screening tool, not a complete security audit**.
 
 ## Privacy and redaction
 
-Files are read with the browser File API and analysed in memory. Nothing is uploaded and there are no network calls. The analyzer records only the rule that matched, the file path and the line number. It never stores or exports the matched text.
+Files are read with the browser File API and analysed in memory. Project files are not uploaded or persisted in browser storage. The analyzer records only the rule that matched, the file path and the line number. It never stores or exports the matched text. Rescan comparison retains only redacted findings and manual-review status in page memory.
 
 ## Tests
 
