@@ -3,7 +3,7 @@ import {
   analyze, shouldReadText, isIgnoredPath, toMarkdown, SEVERITIES,
   type Report, type ProjectFile, type Severity,
 } from './lib/analyzer';
-import { buildSample, buildCleanSample, SAMPLE_NAME, CLEAN_NAME } from './lib/sample';
+import { readProjectZip } from './lib/zip-import';
 
 const SEV_STYLE: Record<Severity, { label: string; chip: string; bar: string }> = {
   critical: { label: 'Critical', chip: 'bg-red-500/15 text-red-300 ring-red-400/40', bar: 'bg-red-400' },
@@ -15,6 +15,7 @@ const SEV_STYLE: Record<Severity, { label: string; chip: string; bar: string }> 
 interface ScanSnapshot {
   report: Report;
   name: string;
+  source: 'folder' | 'zip';
   manuallyChecked: Set<string>;
 }
 
@@ -26,13 +27,16 @@ export default function App() {
   const [done, setDone] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState<Severity | 'all'>('all');
   const [comparison, setComparison] = useState<ScanSnapshot | null>(null);
+  const [scanSource, setScanSource] = useState<'folder' | 'zip'>('folder');
   const rescanRequested = useRef(false);
   const input = useRef<HTMLInputElement>(null);
+  const zipInput = useRef<HTMLInputElement>(null);
 
-  const run = (files: ProjectFile[], label: string, previous: ScanSnapshot | null = null) => {
+  const run = (files: ProjectFile[], label: string, source: 'folder' | 'zip', previous: ScanSnapshot | null = null) => {
     const nextReport = analyze(files);
     setReport(nextReport);
     setName(label);
+    setScanSource(source);
     setComparison(previous);
     const nextIds = new Set(nextReport.findings.map((finding) => finding.id));
     setDone(previous ? new Set([...previous.manuallyChecked].filter((id) => nextIds.has(id))) : new Set());
@@ -40,12 +44,23 @@ export default function App() {
     setError('');
   };
 
+  const finishScan = (files: ProjectFile[], label: string, source: 'folder' | 'zip') => {
+    const compareWithPrevious = rescanRequested.current && report !== null;
+    rescanRequested.current = false;
+    const sameProject = source === scanSource && label.toLowerCase() === name.toLowerCase();
+    const previous = compareWithPrevious && report && sameProject
+      ? { report, name, source, manuallyChecked: new Set(done) }
+      : null;
+    run(files, label, source, previous);
+    if (compareWithPrevious && !sameProject) {
+      setError('This is a different project or input type, so it was scanned without comparing it to the previous scan.');
+    }
+  };
+
   const onPick = async (e: ChangeEvent<HTMLInputElement>) => {
     const list = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (!list.length) return;
-    const compareWithPrevious = rescanRequested.current && report !== null;
-    rescanRequested.current = false;
     setBusy(true);
     setError('');
     try {
@@ -61,12 +76,33 @@ export default function App() {
           return file;
         }),
       );
-      const previous = compareWithPrevious && report
-        ? { report, name, manuallyChecked: new Set(done) }
-        : null;
-      run(files, root, previous);
+      finishScan(files, root, 'folder');
     } catch {
       setError('Could not read that folder. Try selecting it again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onZipPick = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.zip')) {
+      setError('Choose a ZIP archive ending in .zip.');
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+    try {
+      const files = await readProjectZip(file);
+      finishScan(files, file.name.replace(/\.zip$/i, ''), 'zip');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      setError(message.startsWith('ZIP ') || message.startsWith('Password-protected') || message.startsWith('A ZIP entry')
+        ? message
+        : 'Could not safely read this ZIP. Check that it is valid, unencrypted, and try again.');
     } finally {
       setBusy(false);
     }
@@ -94,8 +130,10 @@ export default function App() {
     const a = document.createElement('a');
     a.href = url;
     a.download = 'repoready-checklist.md';
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const toggle = (id: string) =>
@@ -108,38 +146,33 @@ export default function App() {
           <rect width="34" height="34" rx="9" fill="#0e2a47" />
           <path d="M9 17.5l5.5 5.5L25 11" fill="none" stroke="#22d3ee" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
-        <span className="font-display text-xl font-semibold tracking-tight text-white">RepoReady</span>
-        <span className="ml-auto rounded-full border border-navy-700 px-3 py-1 text-xs font-medium text-slate-400">Local project scan</span>
+        <span className="font-display text-xl font-semibold tracking-tight text-[#F8FAFC]">RepoReady</span>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 pb-16">
-        <section className="grid gap-6 border-y border-navy-800 py-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+      <main className="mx-auto max-w-5xl space-y-6 px-4 pb-16">
+        <section className="pt-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-cyan-300">Pre-publish check</p>
-            <h1 className="mt-2 font-display text-3xl font-bold leading-tight text-white sm:text-4xl">Know what needs attention before you publish.</h1>
-            <p className="mt-3 max-w-2xl text-slate-300">
-              Scan selected local project files for credential patterns, missing essentials and common build issues. Git history is not scanned.
+            <h1 className="max-w-2xl font-display text-3xl font-bold leading-tight text-[#F8FAFC] sm:text-5xl">
+              Check your project before it goes on GitHub
+            </h1>
+            <p className="mt-4 max-w-xl text-[#CBD5E1]">
+              Select a local project folder or ZIP archive. RepoReady checks its files for possible secrets, missing files and build problems. GitHub URLs and Git history are not scanned.
             </p>
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row lg:justify-end">
+          <div className="mt-6 flex flex-wrap gap-3">
             <button
               onClick={() => { rescanRequested.current = false; input.current?.click(); }}
               disabled={busy}
-              className="min-h-[44px] rounded-lg bg-cyan-300 px-5 font-semibold text-navy-950 transition hover:bg-cyan-200 disabled:opacity-60"
+              className="min-h-[44px] rounded-xl bg-cyan-400 px-5 font-semibold text-[#07111F] shadow-lg shadow-cyan-500/20 transition hover:bg-cyan-300 active:scale-95 disabled:opacity-60"
             >
               {busy ? 'Scanning…' : 'Select project folder'}
             </button>
             <button
-              onClick={() => run(buildSample(), SAMPLE_NAME)}
-              className="min-h-[44px] rounded-lg border border-navy-700 px-4 font-medium text-slate-200 transition hover:border-cyan-300/60 hover:bg-navy-800"
+              onClick={() => { rescanRequested.current = false; zipInput.current?.click(); }}
+              disabled={busy}
+              className="min-h-[44px] rounded-xl border border-cyan-300 px-5 font-semibold text-[#E2E8F0] transition hover:bg-cyan-400/10 active:scale-95 disabled:opacity-60"
             >
-              Risky demo
-            </button>
-            <button
-              onClick={() => run(buildCleanSample(), CLEAN_NAME)}
-              className="min-h-[44px] rounded-lg border border-navy-700 px-4 font-medium text-slate-200 transition hover:border-emerald-300/60 hover:bg-navy-800"
-            >
-              Clean demo
+              Open ZIP file
             </button>
             <input
               ref={input}
@@ -149,103 +182,103 @@ export default function App() {
               aria-label="Select project folder"
               {...({ webkitdirectory: '', directory: '', multiple: true } as object)}
             />
+            <input ref={zipInput} type="file" accept=".zip,application/zip" className="hidden" onChange={onZipPick} aria-label="Open ZIP file" />
           </div>
           {error && <p role="alert" className="mt-3 text-red-300">{error}</p>}
         </section>
 
-        <aside role="note" className="flex gap-3 border-l-2 border-amber-300 bg-amber-300/5 px-4 py-3">
-          <span className="mt-0.5 font-semibold text-amber-200" aria-hidden="true">!</span>
+        <aside role="note" className="rounded-2xl border border-amber-300/40 bg-amber-300/10 p-4 sm:p-5">
+          <p className="font-display font-semibold text-[#F8FAFC]">This is a screening tool, not a security audit</p>
           <div>
-            <p className="font-semibold text-amber-100">Screening only, not a security audit</p>
-            <p className="mt-1 text-sm text-slate-300">
-            Pattern checks can miss secrets or flag harmless values. A clean result is not proof of safety. Selected files are analyzed locally; secret values are never shown, stored or exported.
-          </p>
+            <p className="mt-1 text-sm text-[#CBD5E1]">
+              Pattern checks can miss secrets or report harmless values. A clean result does not mean your project is safe. Only selected local files are checked, not Git history. Secret values are never shown or exported.
+            </p>
           </div>
         </aside>
 
         {!report && !busy && (
-          <section className="border border-dashed border-navy-700 px-5 py-12 text-center text-slate-400">
-            <p className="font-display text-lg font-semibold text-slate-200">Ready when you are</p>
-            <p className="mt-1 text-sm">Select a local project folder or open a demo to see a prioritized scan report.</p>
+          <section className="rounded-2xl border border-dashed border-slate-500 p-8 text-center text-[#CBD5E1]">
+            <p className="font-display text-lg font-semibold text-[#F8FAFC]">Ready when you are</p>
+            <p className="mt-1 text-sm text-[#CBD5E1]">Select a local project folder or open a ZIP file to see a scan report.</p>
           </section>
         )}
 
         {report && (
           <section aria-live="polite" className="space-y-5">
-            <div className="border border-navy-700 bg-navy-800/50 p-4 sm:p-5">
+            <div className="rounded-2xl border border-slate-500 bg-navy-800/60 p-4 sm:p-5">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-widest text-cyan-300">Latest scan</p>
-                  <h2 className="mt-1 break-all font-display text-xl font-semibold text-white">{name}</h2>
-                  <p className="mt-1 text-sm text-slate-400">
+                  <h2 className="mt-1 break-all font-display text-xl font-semibold text-[#F8FAFC]">{name}</h2>
+                  <p className="mt-1 text-sm text-[#CBD5E1]">
                     {report.scanned} files scanned · {report.skippedDeps} ignored · {report.skippedLarge} oversized skipped · {report.skippedBinary} non-text skipped
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button
-                    onClick={() => { rescanRequested.current = true; input.current?.click(); }}
+                    onClick={() => { rescanRequested.current = true; (scanSource === 'zip' ? zipInput : input).current?.click(); }}
                     disabled={busy}
-                    className="min-h-[44px] rounded-lg bg-cyan-300 px-4 font-semibold text-navy-950 transition hover:bg-cyan-200 disabled:opacity-60"
+                    className="min-h-[44px] rounded-xl bg-cyan-400 px-4 font-semibold text-[#07111F] transition hover:bg-cyan-300 active:scale-95 disabled:opacity-60"
                   >
                     {busy ? 'Scanning…' : 'Fix & Rescan'}
                   </button>
                   <button
                     onClick={download}
-                    className="min-h-[44px] rounded-lg border border-navy-700 px-4 font-medium text-slate-200 transition hover:bg-navy-700/60"
+                    className="min-h-[44px] rounded-xl border border-cyan-300 px-4 font-semibold text-[#E2E8F0] transition hover:bg-cyan-400/10 active:scale-95"
                   >
                     Export checklist
                   </button>
                 </div>
               </div>
-              <div className="mt-5 grid grid-cols-2 gap-px border border-navy-700 bg-navy-700 sm:grid-cols-5">
+              <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
                 <button
                   onClick={() => setFilter('all')}
                   aria-pressed={filter === 'all'}
-                  className={`min-h-[64px] bg-navy-900 px-3 py-2 text-left text-sm transition ${filter === 'all' ? 'border-t-2 border-cyan-300' : 'border-t-2 border-transparent hover:bg-navy-800'}`}
+                  className={`min-h-[44px] rounded-xl px-3 py-2 text-left text-sm ring-1 transition ${filter === 'all' ? 'bg-cyan-400/20 ring-cyan-300' : 'ring-slate-500 hover:bg-navy-700/50'}`}
                 >
-                  <span className="block text-lg font-semibold text-white">{report.findings.length}</span>All
+                  <span className="block text-lg font-semibold text-[#F8FAFC]">{report.findings.length}</span>All
                 </button>
                 {SEVERITIES.map((s) => (
                   <button
                     key={s}
                     onClick={() => setFilter(s)}
                     aria-pressed={filter === s}
-                    className={`min-h-[64px] bg-navy-900 px-3 py-2 text-left text-sm transition ${filter === s ? 'border-t-2 border-cyan-300' : 'border-t-2 border-transparent hover:bg-navy-800'}`}
+                    className={`min-h-[44px] rounded-xl px-3 py-2 text-left text-sm ring-1 transition ${filter === s ? 'bg-cyan-400/20 ring-cyan-300' : 'ring-slate-500 hover:bg-navy-700/50'}`}
                   >
-                    <span className="block text-lg font-semibold text-white">{counts[s]}</span>{SEV_STYLE[s].label}
+                    <span className="block text-lg font-semibold text-[#F8FAFC]">{counts[s]}</span>{SEV_STYLE[s].label}
                   </button>
                 ))}
               </div>
-              <p className="mt-3 text-sm text-slate-400">{done.size} of {report.findings.length} manually checked. A checkmark is not proof an issue is resolved.</p>
+              <p className="mt-3 text-sm text-[#CBD5E1]">{done.size} of {report.findings.length} manually checked. A checkmark is not proof an issue is resolved.</p>
             </div>
 
             {comparisonCounts && comparison && (
-              <section aria-label="Scan comparison" className="border border-cyan-300/30 bg-cyan-300/5 p-4 sm:p-5">
+              <section aria-label="Scan comparison" className="rounded-2xl border border-cyan-300/30 bg-cyan-300/5 p-4 sm:p-5">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h3 className="font-display text-lg font-semibold text-white">Rescan comparison</h3>
-                  <p className="text-sm text-slate-400">Compared with {comparison.name}</p>
+                  <h3 className="font-display text-lg font-semibold text-[#F8FAFC]">Rescan comparison</h3>
+                  <p className="text-sm text-[#CBD5E1]">Compared with {comparison.name}</p>
                 </div>
-                <p className="mt-1 text-sm text-slate-300">Only findings no longer detected are counted as resolved. Manual checks are tracked separately.</p>
+                <p className="mt-1 text-sm text-[#CBD5E1]">“No longer detected” means these checks did not find the issue again. It does not prove the project or file is safe. Manual checks are tracked separately.</p>
                 <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                  <div className="border border-emerald-300/25 bg-emerald-300/5 p-3">
-                    <span className="block text-2xl font-semibold text-emerald-200">{comparisonCounts.resolved.length}</span>
-                    <span className="text-sm text-slate-300">No longer detected</span>
+                  <div className="rounded-xl border border-emerald-300/25 bg-emerald-300/5 p-3">
+                    <span className="block text-2xl font-semibold text-[#F8FAFC]">{comparisonCounts.resolved.length}</span>
+                    <span className="text-sm text-[#CBD5E1]">No longer detected</span>
                   </div>
-                  <div className="border border-amber-300/25 bg-amber-300/5 p-3">
-                    <span className="block text-2xl font-semibold text-amber-100">{comparisonCounts.stillDetected.length}</span>
-                    <span className="text-sm text-slate-300">Still detected</span>
+                  <div className="rounded-xl border border-amber-300/25 bg-amber-300/5 p-3">
+                    <span className="block text-2xl font-semibold text-[#F8FAFC]">{comparisonCounts.stillDetected.length}</span>
+                    <span className="text-sm text-[#CBD5E1]">Still detected</span>
                   </div>
-                  <div className="border border-navy-700 bg-navy-900/70 p-3">
-                    <span className="block text-2xl font-semibold text-white">{comparisonCounts.manuallyCheckedStillDetected.length}</span>
-                    <span className="text-sm text-slate-300">Previously checked, still detected</span>
+                  <div className="rounded-xl border border-slate-500 bg-navy-900/70 p-3">
+                    <span className="block text-2xl font-semibold text-[#F8FAFC]">{comparisonCounts.manuallyCheckedStillDetected.length}</span>
+                    <span className="text-sm text-[#CBD5E1]">Previously checked, still detected</span>
                   </div>
                 </div>
                 {comparisonCounts.resolved.length > 0 && (
                   <ul className="mt-4 space-y-2" aria-label="Findings no longer detected">
                     {comparisonCounts.resolved.map((finding) => (
-                      <li key={finding.id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-navy-700 pt-2 text-sm">
-                        <span className="font-medium text-emerald-100">{finding.title}</span>
-                        <span className="text-slate-400">No longer detected by the new scan</span>
+                      <li key={finding.id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-slate-500 pt-2 text-sm">
+                        <span className="font-medium text-[#F8FAFC]">{finding.title}</span>
+                        <span className="text-[#CBD5E1]">No longer detected by the new scan</span>
                       </li>
                     ))}
                   </ul>
@@ -254,17 +287,18 @@ export default function App() {
             )}
 
             {report.findings.length === 0 && (
-              <div className="rounded-2xl border border-emerald-400/40 bg-emerald-400/10 p-5 text-emerald-100">
-                No issues found by the built-in checks. Still review your project by hand before publishing.
+              <div className="rounded-2xl border border-emerald-400/40 bg-emerald-400/10 p-5">
+                <p className="font-semibold text-[#F8FAFC]">No issues found by the built-in checks.</p>
+                <p className="mt-1 text-sm text-[#CBD5E1]">Still review your project by hand before publishing.</p>
               </div>
             )}
 
             <div className="flex flex-wrap items-end justify-between gap-2 border-b border-navy-800 pb-2">
               <div>
-                <h3 className="font-display text-xl font-semibold text-white">Prioritized findings</h3>
-                <p className="text-sm text-slate-400">Highest severity first. Start with critical and high items.</p>
+                <h3 className="font-display text-xl font-semibold text-[#F8FAFC]">Prioritized findings</h3>
+                <p className="text-sm text-[#CBD5E1]">Highest severity first. Start with critical and high items.</p>
               </div>
-              {comparisonCounts && <span className="text-xs text-slate-400">Status reflects scan comparison, not manual review</span>}
+              {comparisonCounts && <span className="text-xs text-[#CBD5E1]">Status reflects scan comparison, not manual review</span>}
             </div>
 
             {SEVERITIES.filter((s) => filter === 'all' || filter === s).map((s) => {
@@ -272,12 +306,12 @@ export default function App() {
               if (!group.length) return null;
               return (
                 <div key={s} className="space-y-3">
-                  <h4 className="flex items-center gap-2 font-display text-lg font-semibold text-white">
+                  <h4 className="flex items-center gap-2 font-display text-lg font-semibold text-[#F8FAFC]">
                     <span className={`h-2.5 w-2.5 ${SEV_STYLE[s].bar}`} aria-hidden="true" />
                     {SEV_STYLE[s].label} ({group.length})
                   </h4>
                   {group.map((f) => (
-                    <article key={f.id} className="border border-navy-700 bg-navy-800/40 p-4 sm:p-5">
+                    <article key={f.id} className={`rounded-2xl border border-slate-500 bg-navy-800/60 p-4 sm:p-5 ${done.has(f.id) ? 'opacity-60' : ''}`}>
                       <div className="flex flex-wrap items-start justify-between gap-2">
                       <label className="flex min-h-[44px] min-w-0 cursor-pointer items-start gap-3">
                         <input
@@ -291,7 +325,7 @@ export default function App() {
                           <span className={`mb-1 mr-2 inline-block rounded px-2 py-0.5 text-xs font-semibold ring-1 ${SEV_STYLE[f.severity].chip}`}>
                             {SEV_STYLE[f.severity].label}
                           </span>
-                          <span className="font-semibold text-white">{f.title}</span>
+                          <span className="font-semibold text-[#F8FAFC]">{f.title}</span>
                         </span>
                       </label>
                       {comparison && (
@@ -301,12 +335,12 @@ export default function App() {
                       )}
                       </div>
                       <div className="space-y-2 pl-8 text-sm">
-                        {done.has(f.id) && <p className="text-xs font-medium text-cyan-200">Manually checked; this does not mark the finding as resolved.</p>}
-                        <p className="text-slate-300">{f.why}</p>
-                        <p className="border-l-2 border-cyan-300/70 pl-3 text-cyan-100"><strong className="font-semibold">How to fix: </strong>{f.fix}</p>
+                        {done.has(f.id) && <p className="text-xs font-medium text-[#CBD5E1]">Manually checked; this does not mark the finding as resolved.</p>}
+                        <p className="text-[#CBD5E1]">{f.why}</p>
+                        <p className="text-[#CBD5E1]"><strong className="font-semibold text-[#F8FAFC]">How to fix: </strong>{f.fix}</p>
                         <ul className="space-y-1">
                           {f.locations.map((l) => (
-                            <li key={l.path} className="break-all rounded-lg bg-navy-950/70 px-3 py-1.5 font-mono text-xs text-slate-300">
+                            <li key={l.path} className="break-all rounded-lg bg-navy-950/70 px-3 py-2 font-mono text-sm text-[#CBD5E1]">
                               {l.path}{l.lines?.length ? ` · line ${l.lines.join(', ')}` : ''}
                             </li>
                           ))}
@@ -321,7 +355,7 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-navy-800 px-4 py-6 text-center text-sm text-slate-500">
+      <footer className="border-t border-slate-700 px-4 py-6 text-center text-sm text-[#CBD5E1]">
         Runs locally in your browser. No uploads, no accounts, no tracking.
       </footer>
     </div>

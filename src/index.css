@@ -6,7 +6,7 @@ html { color-scheme: dark; }
 body {
   margin: 0;
   background: #050d1a;
-  color: #dbe7f5;
+  color: #f8fafc;
   font-family: 'IBM Plex Sans', system-ui, sans-serif;
   font-size: 16px;
   line-height: 1.6;
@@ -15,6 +15,16 @@ body {
 button, input { font: inherit; }
 button { touch-action: manipulation; }
 ::selection { color: #050d1a; background: #67e8f9; }
+@media (forced-colors: active) {
+  body { color: CanvasText; background: Canvas; }
+  button { color: ButtonText; background: ButtonFace; border-color: ButtonText; forced-color-adjust: auto; }
+  button:disabled { color: GrayText; }
+  button[aria-pressed="true"] { outline: 1px solid Highlight; outline-offset: 1px; }
+  input[type="checkbox"] { accent-color: Highlight; }
+  :focus-visible { outline-color: Highlight; }
+  aside[role="note"] { border: 1px solid CanvasText; }
+  article, section { border-color: CanvasText; }
+}
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }

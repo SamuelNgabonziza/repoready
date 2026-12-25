@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import { analyze, matchSecret, toMarkdown } from '../src/lib/analyzer.ts';
+import { readProjectZip } from '../src/lib/zip-import.ts';
 import { buildSample, buildCleanSample } from '../src/lib/sample.ts';
 
 const ids = (files: Parameters<typeof analyze>[0]) => analyze(files).findings.map((f) => f.id);
@@ -61,6 +63,30 @@ const redact = analyze([{ path: 'a.js', size: 40, content: `const password = "${
 assert.ok(redact.findings.some((f) => f.id === 'secret-generic'));
 assert.ok(!JSON.stringify(redact).includes(secretValue), 'report has no value');
 assert.ok(!toMarkdown(redact, 'x').includes(secretValue), 'markdown has no value');
+
+const zipWriter = new ZipWriter(new BlobWriter());
+await zipWriter.add('student-project/README.md', new TextReader('# Project\n'));
+await zipWriter.add('student-project/.env', new TextReader('API_TOKEN=SafeZipToken987654321\n'));
+await zipWriter.add('student-project/src/config.js', new TextReader('const password = "SafeZipPassword987654321";\n'));
+await zipWriter.add('student-project/node_modules/ignored.js', new TextReader('const password = "SafeIgnoredZipPassword987654321";'));
+await zipWriter.add('student-project/assets/image.png', new Uint8ArrayReader(new Uint8Array([137, 80, 78, 71, 0])));
+await zipWriter.add('student-project/assets/oversized.txt', new TextReader('x'.repeat(512 * 1024 + 1)));
+const zipBlob = await zipWriter.close();
+const zipReport = analyze(await readProjectZip(zipBlob));
+const zipIds = zipReport.findings.map((finding) => finding.id);
+assert.ok(zipIds.includes('env-file'), 'ZIP scan detects .env files');
+assert.ok(zipIds.includes('secret-generic'), 'ZIP scan detects credential-like text');
+assert.ok(!zipIds.includes('no-readme'), 'ZIP root folder is normalized');
+assert.equal(zipReport.skippedDeps, 1, 'ZIP dependencies are ignored');
+assert.equal(zipReport.skippedLarge, 1, 'ZIP oversized text is skipped');
+assert.equal(zipReport.skippedBinary, 1, 'ZIP binary files are skipped');
+assert.ok(!JSON.stringify(zipReport).includes('SafeZipToken987654321'), 'ZIP report never stores secret value');
+assert.ok(!JSON.stringify(zipReport).includes('SafeZipPassword987654321'), 'ZIP report never stores password value');
+assert.ok(!toMarkdown(zipReport, 'ZIP test').includes('SafeZip'), 'ZIP export never includes dummy credentials');
+const sourceOnlyWriter = new ZipWriter(new BlobWriter());
+await sourceOnlyWriter.add('src/index.js', new TextReader('const token = process.env.API_TOKEN;'));
+const sourceOnlyFiles = await readProjectZip(await sourceOnlyWriter.close());
+assert.equal(sourceOnlyFiles[0].path, 'src/index.js', 'source-only ZIP paths are not mistaken for wrapper folders');
 
 // ignored dirs and oversized files are not scanned
 const skipped = analyze([
