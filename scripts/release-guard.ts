@@ -1,7 +1,8 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
-import { evaluateRelease, renderReleaseMarkdown, type MonitoringTelemetry, type Readiness, type ReleaseEvidence } from '../src/lib/release-guard.ts';
+import { evaluateRelease, renderReleaseMarkdown, type ArtifactEvidence, type MonitoringTelemetry, type Readiness, type ReleaseEvidence } from '../src/lib/release-guard.ts';
+import { verifyPublicAssets } from './served-artifacts.ts';
 
 interface EvidenceInput {
   deploymentId?: unknown;
@@ -9,6 +10,7 @@ interface EvidenceInput {
   deployedCommit?: unknown;
   readiness?: unknown;
   monitoringTelemetry?: unknown;
+  artifactEvidence?: unknown;
   diagnosticSummary?: unknown;
   deploymentUrl?: unknown;
 }
@@ -54,6 +56,9 @@ function makeEvidence(candidateCommit: string | null, input: EvidenceInput | nul
     deployedCommit: asText(input?.deployedCommit),
     readiness,
     monitoringTelemetry,
+    artifactEvidence: input?.artifactEvidence && typeof input.artifactEvidence === 'object'
+      ? input.artifactEvidence as ArtifactEvidence
+      : null,
     diagnosticSummary: asText(input?.diagnosticSummary),
     deploymentUrl: asText(input?.deploymentUrl),
   };
@@ -77,6 +82,10 @@ async function main(): Promise<void> {
   }
 
   const candidateCommit = readCandidateCommit();
+  if (process.argv.includes('--verify-url') && input?.deploymentUrl) {
+    const verified = await verifyPublicAssets(String(input.deploymentUrl));
+    input.artifactEvidence = verified;
+  }
   const report = evaluateRelease(makeEvidence(candidateCommit, input));
   if (!candidateCommit) report.reasons.push('The worktree is not clean or its Git commit could not be determined.');
 

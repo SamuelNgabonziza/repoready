@@ -73,7 +73,7 @@ npm run release:verify -- --evidence ../deployxa-evidence.json
 
 Reports are written to `artifacts/release-guard/release-guard.md` and `artifacts/release-guard/release-guard.json`. The candidate commit comes from the clean local `HEAD`; the deployment ID, status, readiness, deployed revision, optional URL, and short diagnostic summary come from the evidence file. Common credential patterns are redacted and summary text is capped at 500 characters. Do not supply raw logs: redaction is defense in depth, not a complete secret detector.
 
-`Ready` requires a successful recognized terminal status, healthy readiness, a deployment ID, a non-empty diagnostic summary, and an exposed deployed revision matching the tested commit. `Blocked` means an explicit failure/unhealthy result or a revision mismatch. Missing, unrecognized, or unavailable required evidence, including an unavailable tested revision, is `Not verified`. Monitoring telemetry is reported separately as available, unavailable, or not checked; it is never inferred from successful deployment health. Ready exits 0; Blocked and Not verified exit nonzero.
+`Ready` requires a successful recognized terminal status, healthy readiness, a deployment ID, a non-empty diagnostic summary, an exposed deployed revision matching the tested commit, and matching decoded JS/CSS served-asset hashes. `Blocked` means an explicit failure/unhealthy result, revision mismatch or confirmed artifact mismatch. Missing, unrecognized, or unavailable required evidence is `Not verified`. Monitoring telemetry is reported separately and is never inferred from successful deployment health. Ready exits 0; Blocked and Not verified exit nonzero.
 
 ### Observed Deployxa evidence (2026-12-26)
 
@@ -109,7 +109,7 @@ npm install
 npm run dev     # start the app
 npm test        # run analyzer tests (Node 22+)
 npm run build   # type-check and build
-npm run release:verify -- --evidence ../deployxa-evidence.json # test, build, then verify supplied deployment evidence
+npm run release:verify -- --evidence ../deployxa-evidence.json --verify-url # test, build, manifest and public served-asset verification
 ```
 
 Built with React, TypeScript, Vite and Tailwind CSS.

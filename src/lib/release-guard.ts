@@ -1,6 +1,16 @@
 export type ReleaseOutcome = 'Ready' | 'Blocked' | 'Not verified';
 export type Readiness = 'healthy' | 'unhealthy' | null;
 export type MonitoringTelemetry = 'available' | 'unavailable' | 'not checked';
+export type ArtifactIntegrity = 'match' | 'mismatch' | 'unavailable' | 'not checked';
+
+export interface AssetManifestEntry { path: string; sha256: string }
+
+export interface ArtifactEvidence {
+  status: ArtifactIntegrity;
+  expected?: AssetManifestEntry[];
+  served?: AssetManifestEntry[];
+  reason?: string;
+}
 
 export interface ReleaseEvidence {
   candidateCommit: string | null;
@@ -9,6 +19,7 @@ export interface ReleaseEvidence {
   deployedCommit: string | null;
   readiness: Readiness;
   monitoringTelemetry?: MonitoringTelemetry | null;
+  artifactEvidence?: ArtifactEvidence | null;
   diagnosticSummary: string | null;
   deploymentUrl?: string | null;
 }
@@ -25,6 +36,7 @@ export interface ReleaseReport {
   };
   readiness: Readiness;
   monitoringTelemetry: MonitoringTelemetry;
+  artifactIntegrity: ArtifactEvidence;
   diagnosticSummary: string;
   reasons: string[];
 }
@@ -85,6 +97,7 @@ export function evaluateRelease(evidence: ReleaseEvidence, generatedAt = new Dat
 
   if (status && BLOCKED_STATUSES.has(status)) reasons.push(`Deployment status is ${status}.`);
   if (evidence.readiness === 'unhealthy') reasons.push('Deployment readiness is unhealthy.');
+  if (evidence.artifactEvidence?.status === 'mismatch') reasons.push('Confirmed deployed artifact mismatch: served JS/CSS hashes differ from the built manifest.');
   if (candidateCommit && deployedCommit && candidateCommit.toLowerCase() !== deployedCommit.toLowerCase()) {
     reasons.push('The deployed revision does not match the tested candidate commit.');
   }
@@ -95,15 +108,22 @@ export function evaluateRelease(evidence: ReleaseEvidence, generatedAt = new Dat
   if (!evidence.readiness) reasons.push('Readiness evidence is unavailable.');
   if (!deployedCommit) reasons.push('The deployed revision is unavailable or invalid.');
   if (!evidence.diagnosticSummary?.trim()) reasons.push('Diagnostic summary is unavailable.');
+  if (!evidence.artifactEvidence || evidence.artifactEvidence.status === 'not checked') {
+    reasons.push('Served artifact integrity evidence is not checked.');
+  } else if (evidence.artifactEvidence.status === 'unavailable') {
+    reasons.push('Served artifact integrity evidence is unavailable.');
+  }
 
   const hasRequiredEvidence = Boolean(
-    candidateCommit && deploymentId && status && evidence.readiness && deployedCommit && evidence.diagnosticSummary?.trim(),
+    candidateCommit && deploymentId && status && evidence.readiness && deployedCommit && evidence.diagnosticSummary?.trim()
+      && evidence.artifactEvidence?.status === 'match',
   );
 
   let outcome: ReleaseOutcome = 'Not verified';
   if (reasons.some((reason) => reason.startsWith('Deployment status is')
     || reason === 'Deployment readiness is unhealthy.'
-    || reason === 'The deployed revision does not match the tested candidate commit.')) {
+    || reason === 'The deployed revision does not match the tested candidate commit.'
+    || reason.startsWith('Confirmed deployed artifact mismatch'))) {
     outcome = 'Blocked';
   } else if (hasRequiredEvidence && status && READY_STATUSES.has(status) && evidence.readiness === 'healthy') {
     outcome = 'Ready';
@@ -125,6 +145,7 @@ export function evaluateRelease(evidence: ReleaseEvidence, generatedAt = new Dat
     monitoringTelemetry: evidence.monitoringTelemetry === 'available' || evidence.monitoringTelemetry === 'unavailable'
       ? evidence.monitoringTelemetry
       : 'not checked',
+    artifactIntegrity: evidence.artifactEvidence ?? { status: 'not checked' },
     diagnosticSummary: redactDiagnosticSummary(evidence.diagnosticSummary),
     reasons,
   };
@@ -145,6 +166,10 @@ export function renderReleaseMarkdown(report: ReleaseReport): string {
     `- Deployed commit: ${report.deployment.deployedCommit ?? 'Not available'}`,
     `- Readiness: ${report.readiness ?? 'Not available'}`,
     `- Monitoring telemetry: ${report.monitoringTelemetry}`,
+    `- Served artifact integrity: ${report.artifactIntegrity.status}`,
+    `- Expected assets: ${report.artifactIntegrity.expected?.length ?? 0}`,
+    `- Served assets: ${report.artifactIntegrity.served?.length ?? 0}`,
+    `- Artifact detail: ${report.artifactIntegrity.reason ?? 'No additional artifact detail.'}`,
     `- Deployment link: ${deploymentLink}`,
     '',
     '## Diagnostics',
