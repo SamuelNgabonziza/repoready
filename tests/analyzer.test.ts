@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import { analyze, matchSecret, toMarkdown } from '../src/lib/analyzer.ts';
+import { evaluateRelease, renderReleaseMarkdown } from '../src/lib/release-guard.ts';
 import { readProjectZip } from '../src/lib/zip-import.ts';
 import { buildSample, buildCleanSample } from '../src/lib/sample.ts';
 
@@ -102,5 +103,27 @@ const skipped = analyze([
   { path: 'big.js', size: 600 * 1024 },
 ]);
 assert.ok(!skipped.findings.some((f) => f.id.startsWith('secret-')));
+
+const releaseEvidence = {
+  candidateCommit: 'abc1234',
+  deploymentId: 'dep-healthy',
+  deploymentStatus: 'Ready',
+  deployedCommit: 'abc1234',
+  readiness: 'healthy' as const,
+  diagnosticSummary: 'Health checks passed; no failures reported.',
+  deploymentUrl: 'https://candidate.deployxa.online',
+};
+const readyRelease = evaluateRelease(releaseEvidence, '2026-12-26T00:00:00.000Z');
+assert.equal(readyRelease.outcome, 'Ready', 'complete healthy matching evidence is ready');
+assert.ok(renderReleaseMarkdown(readyRelease).includes('Outcome: Ready'));
+
+assert.equal(evaluateRelease({ ...releaseEvidence, deploymentStatus: 'Failed' }).outcome, 'Blocked', 'failed deployment is blocked');
+assert.equal(evaluateRelease({ ...releaseEvidence, deployedCommit: 'def4567' }).outcome, 'Blocked', 'revision mismatch is blocked');
+assert.equal(evaluateRelease({ ...releaseEvidence, readiness: null, deployedCommit: null }).outcome, 'Not verified', 'missing telemetry is not a pass');
+
+const privateDiagnostic = 'Build failed for token=do-not-export with Bearer abc123 and a private detail';
+const diagnosticReport = evaluateRelease({ ...releaseEvidence, diagnosticSummary: privateDiagnostic });
+assert.ok(!JSON.stringify(diagnosticReport).includes('do-not-export'), 'diagnostic credentials are redacted from JSON');
+assert.ok(!renderReleaseMarkdown(diagnosticReport).includes('abc123 and a private detail'), 'diagnostic credentials are redacted from Markdown');
 
 console.log('All analyzer tests passed');

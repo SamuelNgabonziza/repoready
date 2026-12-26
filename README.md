@@ -31,9 +31,59 @@ RepoReady is a **screening tool, not a complete security audit**.
 
 Files are read with the browser File API and analysed in memory. Project files are not uploaded or persisted in browser storage. The analyzer records only the rule that matched, the file path and the line number. It never stores or exports the matched text. Rescan comparison retains only redacted findings and manual-review status in page memory.
 
+## Deployxa Release Guard
+
+The browser scanner and `scan:repo` workflow remain unchanged. `release:verify` is a separate Node command for checking a tested commit against deployment evidence gathered through Deployxa's official MCP server. It does not deploy, change a project, call an undocumented REST endpoint, or read production configuration.
+
+Official references:
+
+- [Deployxa MCP Server setup, endpoint and tool overview](https://docs.deployxa.com/docs/mcp-server)
+- [Deployxa CLI reference for documented status and deployment commands](https://docs.deployxa.com/docs/cli-ref-all)
+- [Deployxa developers page](https://deployxa.com/developers)
+- [VS Code MCP configuration and OAuth guidance](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+
+The workspace MCP configuration at `.mcp.json` targets `https://mcp.deployxa.com/mcp` using OAuth. Its allowlist is limited to the read-only project, deployment listing/detail, readiness, logs, diagnosis, monitoring, and quota tools used here; it does not enable writes or dangerous operations. OAuth was completed and `deployxa_list_projects` verified the RepoReady project in its organization. Official tool and protocol details are in the [Deployxa MCP guide](https://docs.deployxa.com/docs/mcp-server).
+
+The command runs `npm test` and `npm run build` before generating reports. It requires a clean Git worktree to record `HEAD` as the tested candidate commit. Deployment evidence is supplied as a local JSON file mapped from actual read-only Deployxa results; keep that file outside the repository and do not put raw logs or secrets in it. Example shape (replace every placeholder with observed evidence):
+
+```json
+{
+	"deploymentId": "<observed deployment ID>",
+	"deploymentStatus": "<observed status>",
+	"deployedCommit": "<observed full revision, if exposed>",
+	"readiness": "healthy",
+	"diagnosticSummary": "<short redacted summary, not raw logs>",
+	"deploymentUrl": "https://<observed deployment URL>"
+}
+```
+
+Run from the repository root:
+
+```bash
+npm run release:verify -- --evidence ../deployxa-evidence.json
+```
+
+Reports are written to `artifacts/release-guard/release-guard.md` and `artifacts/release-guard/release-guard.json`. The candidate commit comes from the clean local `HEAD`; the deployment ID, status, readiness, deployed revision, optional URL, and short diagnostic summary come from the evidence file. Common credential patterns are redacted and summary text is capped at 500 characters. Do not supply raw logs: redaction is defense in depth, not a complete secret detector.
+
+`Ready` requires a successful recognized terminal status, healthy readiness, a deployment ID, a non-empty diagnostic summary, and an exposed deployed revision matching the tested commit. `Blocked` means an explicit failure/unhealthy result or a revision mismatch. Missing, unrecognized, or unavailable telemetry, including an unavailable tested revision, is `Not verified`. Ready exits 0; Blocked and Not verified exit nonzero.
+
+### Observed Deployxa evidence (2026-12-26)
+
+- Project: `repoready`, project ID `3fea62ce-679d-4c2d-9374-dad9dcaf2dcd`, connected to `main`.
+- Active deployment: `f585144d-525c-4030-98cb-11b6bea1207c`, status `SUCCESS`, [live URL](https://repoready.deployxa.online).
+- Deployed revision: `3e91a7e1cf755d3dbc04faf07b4166b703ae6932` (`Fix development dependency advisories`). It matches the checked-out `HEAD`, but this feature branch has uncommitted changes, so `HEAD` cannot identify the tested feature-branch tree. The report therefore correctly remains **Not verified**; no claim is made that the feature branch is deployed.
+- Readiness tool returned 100/A with all listed checks passing. Deployment logs reported `HEALTHY_SUCCESS` and successful health checks; the container was running. Monitoring separately returned `telemetryAvailable: false`, so ongoing monitoring telemetry is unavailable.
+- Existing failed deployment `40aa98d9-3883-47eb-aaed-42a80dad84fa` was diagnosed as a BuildKit timeout during image export. This historical failure is not the active deployment.
+- Free plan quota: 1 of 3 projects used, 2 project slots available. Preview deployments are enabled on the existing project. Shared CPU, 512 MB per-container memory and a single concurrent build remain plan limits; available project slots do not guarantee spare compute.
+- The run wrote the actual telemetry to ignored local files under `artifacts/release-guard/`; see the [Markdown report](artifacts/release-guard/release-guard.md) and [JSON report](artifacts/release-guard/release-guard.json). Raw log content and credentials are not included.
+
+Staging proposal: create a separate staging project linked to `feature/repoready-release-guard` after this worktree is committed and that branch is pushed. Two free project slots are currently available, but shared compute limits apply. No staging project has been created and no deployment has been triggered. Approval is required before either action.
+
+Generated reports are local artifacts and ignored by Git. No staging project has been provisioned, no candidate has been deployed, and production configuration or deployments have not been changed.
+
 ## Tests
 
-`npm test` covers detection of known secret formats, false positives (placeholders, environment-variable references, identifiers), redaction (no secret value in the report or the Markdown export), ignored dependency folders, oversized files and the clean sample.
+`npm test` covers detection of known secret formats, false positives (placeholders, environment-variable references, identifiers), redaction (no secret value in the report or the Markdown export), ignored dependency folders, oversized files, the clean sample, and release report success, failure, revision mismatch, unavailable telemetry and diagnostic redaction.
 
 ## Publish to GitHub
 
@@ -51,6 +101,7 @@ npm install
 npm run dev     # start the app
 npm test        # run analyzer tests (Node 22+)
 npm run build   # type-check and build
+npm run release:verify -- --evidence ../deployxa-evidence.json # test, build, then verify supplied deployment evidence
 ```
 
 Built with React, TypeScript, Vite and Tailwind CSS.

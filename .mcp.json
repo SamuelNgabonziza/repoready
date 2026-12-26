@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "deployxa": {
+      "type": "http",
+      "url": "https://mcp.deployxa.com/mcp",
+      "tools": [
+        "deployxa_list_projects",
+        "deployxa_get_project",
+        "deployxa_list_deployments",
+        "deployxa_get_deployment",
+        "deployxa_get_readiness",
+        "deployxa_get_deployment_logs",
+        "deployxa_diagnose_deployment",
+        "deployxa_get_monitoring",
+        "deployxa_get_organization_quota"
+      ]
+    }
+  }
+}
