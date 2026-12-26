@@ -154,6 +154,25 @@ assert.equal(folderResult.files.length, 2, 'folder demo accounts for every selec
 assert.equal(folderResult.files.find((file) => file.path === 'config.ts')?.scanState, 'scanned');
 assert.equal(folderResult.files.find((file) => file.path === 'image.png')?.scanState, 'metadata-only');
 
+const dependencyFolderFile = new File(['const password = "FolderDependencyPass998877";\n'], 'config.js');
+const dependencyFolderOff = await scanFolderFiles([{ path: 'node_modules/pkg/config.js', file: dependencyFolderFile }]);
+assert.equal(dependencyFolderOff.files[0].scanState, 'metadata-only', 'folder dependency text is excluded by default');
+const dependencyFolderOn = await scanFolderFiles(
+  [{ path: 'node_modules/pkg/config.js', file: dependencyFolderFile }],
+  { deepDependencies: true },
+);
+assert.equal(dependencyFolderOn.files[0].scanState, 'scanned', 'folder dependency text is scanned when opted in');
+assert.equal(dependencyFolderOn.files[0].content?.includes('FolderDependencyPass998877'), true, 'folder opt-in reads dependency content');
+
+const dependencyZipWriter = new ZipWriter(new BlobWriter());
+await dependencyZipWriter.add('node_modules/pkg/config.js', new TextReader('const password = "ZipDependencyPass998877";\n'));
+const dependencyZip = await dependencyZipWriter.close();
+const dependencyZipOff = await readProjectZip(dependencyZip);
+assert.equal(dependencyZipOff[0].scanState, 'metadata-only', 'ZIP dependency text is excluded by default');
+const dependencyZipOn = await readProjectZip(dependencyZip, { deepDependencies: true });
+assert.equal(dependencyZipOn[0].scanState, 'scanned', 'ZIP dependency text is scanned when opted in');
+assert.equal(dependencyZipOn[0].content?.includes('ZipDependencyPass998877'), true, 'ZIP opt-in reads dependency content');
+
 // ZIP correction end-to-end: replace one text entry, preserve unchanged entries, then rescan.
 const correctionWriter = new ZipWriter(new BlobWriter());
 await correctionWriter.add('README.md', new TextReader('# Demo\n'));

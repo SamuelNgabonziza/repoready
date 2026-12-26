@@ -121,7 +121,6 @@ export async function readProjectZip(file: Blob, options: ZipScanOptions = {}): 
       if (entry.symlink) inventory.push(metadataOnly(projectFile, 'Symbolic link not followed.'));
       else if (entry.encrypted) inventory.push({ ...projectFile, scanState: 'unreadable', exclusionReason: 'Encrypted ZIP entry cannot be read without its password.' });
       else if (dependencyExcluded) inventory.push(metadataOnly(projectFile, 'Dependency/generated directory excluded. Enable deep dependency scan for dependency text.'));
-      else if (isIgnoredPath(path)) inventory.push(metadataOnly(projectFile, 'Generated or cache directory excluded.'));
       else if (!shouldReadText(path, entry.uncompressedSize)) inventory.push(metadataOnly(projectFile, 'Unsupported file type; metadata only.'));
       else if (entry.uncompressedSize > MAX_TEXT_BYTES) inventory.push(metadataOnly(projectFile, 'Per-file text limit is 8 MiB.'));
       else if (actualScanBytes + entry.uncompressedSize > MAX_ZIP_SCAN_BYTES) inventory.push(metadataOnly(projectFile, 'Aggregate text scan limit of 50 MiB reached.'));

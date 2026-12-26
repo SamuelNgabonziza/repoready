@@ -82,7 +82,8 @@ export async function discoverFolderFiles(
 export async function scanFolderFiles(input: FolderScanInput[], options: FolderScanOptions = {}): Promise<FolderScanResult> {
   if (input.length > MAX_FOLDER_FILES) throw new Error('Folder has more than 20,000 files. No partial scan was produced.');
   const totalBytes = Math.min(MAX_TOTAL_TEXT_BYTES, input.reduce((total, item) => {
-    if (!item.file || item.error || isIgnoredPath(item.path) && !(options.deepDependencies && isDependencyPath(item.path))) return total;
+    if (!item.file || item.error) return total;
+    if (isIgnoredPath(item.path) && !(options.deepDependencies && isDependencyPath(item.path))) return total;
     if (!shouldReadText(item.path, item.file.size)) return total;
     return total + Math.min(item.file.size, MAX_TEXT_BYTES);
   }, 0));
@@ -103,8 +104,6 @@ export async function scanFolderFiles(input: FolderScanInput[], options: FolderS
       files.push({ path: item.path, size: file.size, scanState: 'metadata-only', exclusionReason: dependency
         ? 'Dependency directory excluded. Enable deep dependency scan to inspect supported text files.'
         : 'Generated, cache, or version-control directory excluded.' });
-    } else if (isIgnoredPath(item.path)) {
-      files.push({ path: item.path, size: file.size, scanState: 'metadata-only', exclusionReason: 'Generated, cache, or version-control directory is never deep-scanned.' });
     } else if (!shouldReadText(item.path, file.size)) {
       files.push({ path: item.path, size: file.size, scanState: 'metadata-only', exclusionReason: 'Unsupported file type; metadata only.' });
     } else if (file.size > MAX_TEXT_BYTES) {
