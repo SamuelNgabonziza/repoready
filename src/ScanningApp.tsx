@@ -26,6 +26,14 @@ interface Comparison {
   previousFindings: Finding[];
 }
 
+interface CompletedScan {
+  elapsedMs: number;
+  discovered: number;
+  fullyScanned: number;
+  excludedUnreadable: number;
+  bytesExamined: number;
+}
+
 const findingLocations = (finding: Finding) => finding.locations.map((location) => `${location.path}${location.lines?.length ? `:${location.lines.join(',')}` : ''}`).join(', ');
 
 const safeGitignoreChange = (finding: Finding, files: ProjectFile[]): { path: string; content: string; description: string } | null => {
@@ -64,7 +72,9 @@ export default function ScanningApp() {
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [remediationMessage, setRemediationMessage] = useState('');
   const [zipCorrected, setZipCorrected] = useState<Blob | null>(null);
+  const [completedScan, setCompletedScan] = useState<CompletedScan | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const progressRef = useRef<ScanProgress>(progress);
   const startRef = useRef(0);
   const folderInput = useRef<HTMLInputElement>(null);
   const zipInput = useRef<HTMLInputElement>(null);
@@ -75,16 +85,26 @@ export default function ScanningApp() {
     return () => window.clearInterval(timer);
   }, [busy]);
 
+  useEffect(() => {
+    progressRef.current = progress;
+  }, [progress]);
+
   const percent = useMemo(() => {
+    if (progress.phase === 'discovering') return 0;
+    if (progress.phase === 'complete') return 100;
+    if (progress.phase === 'analyzing') return 95;
     const filePercent = progress.totalFiles ? progress.processedFiles / progress.totalFiles : 0;
     if (progress.totalBytes > 0) {
       const bytePercent = progress.processedBytes / progress.totalBytes;
-      return Math.max(0, Math.min(100, Math.round((progress.phase === 'reading' ? (filePercent * 0.35 + bytePercent * 0.65) : filePercent) * 100)));
+      return Math.max(15, Math.min(94, Math.round(15 + (filePercent * 0.35 + bytePercent * 0.65) * 79)));
     }
-    return progress.totalFiles ? Math.round(filePercent * 100) : 0;
+    return progress.totalFiles ? Math.max(15, Math.min(94, Math.round(15 + filePercent * 79))) : 15;
   }, [progress]);
 
-  const finishScan = (nextSource: SourceState, previous: Report | null = null) => {
+  const finishScan = async (nextSource: SourceState, previous: Report | null = null): Promise<{ report: Report; source: SourceState }> => {
+    setProgress((current) => ({ ...current, phase: 'analyzing', currentFile: 'Analyzing file contents', processedFiles: current.totalFiles, totalFiles: current.totalFiles }));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    throwIfAborted(abortRef.current?.signal);
     const nextReport = analyze(nextSource.files, { deepDependencies });
     if (previous) {
       const previousIds = new Set(previous.findings.map((finding) => finding.id));
@@ -93,7 +113,12 @@ export default function ScanningApp() {
     } else setComparison(null);
     setSource(nextSource);
     setReport(nextReport);
+    return { report: nextReport, source: nextSource };
   };
+
+  function throwIfAborted(signal?: AbortSignal) {
+    if (signal?.aborted) throw new DOMException('Scan cancelled.', 'AbortError');
+  }
 
   const begin = () => {
     abortRef.current = new AbortController();
@@ -103,11 +128,31 @@ export default function ScanningApp() {
     setCancelled(false);
     setError('');
     setRemediationMessage('');
+    setCompletedScan(null);
   };
 
-  const end = () => {
+  const end = (completed?: { report: Report; source: SourceState }) => {
+    const elapsedMs = performance.now() - startRef.current;
     setBusy(false);
-    setElapsed(performance.now() - startRef.current);
+    setElapsed(elapsedMs);
+    if (completed) {
+      const finalProgress = progressRef.current;
+      setProgress({
+        phase: 'complete',
+        currentFile: 'Scan complete',
+        processedFiles: finalProgress.totalFiles,
+        totalFiles: finalProgress.totalFiles,
+        processedBytes: finalProgress.processedBytes,
+        totalBytes: finalProgress.totalBytes,
+      });
+      setCompletedScan({
+        elapsedMs,
+        discovered: completed.report.totalFiles,
+        fullyScanned: completed.report.scanned,
+        excludedUnreadable: completed.report.metadataOnly + completed.report.unreadable + completed.report.skippedDeps,
+        bytesExamined: finalProgress.processedBytes,
+      });
+    }
   };
 
   const pickDirectoryHandle = async () => {
@@ -125,11 +170,12 @@ export default function ScanningApp() {
         setProgress({ phase: 'discovering', currentFile: current, processedFiles: count, totalFiles: count, processedBytes: 0, totalBytes: 0 }));
       setProgress({ phase: 'reading', currentFile: '', processedFiles: 0, totalFiles: discovered.length, processedBytes: 0, totalBytes: 0 });
       const result = await scanFolderFiles(discovered, { deepDependencies, signal: abortRef.current?.signal, onProgress: setProgress });
-      finishScan({ kind: 'folder', name: root.name, files: result.files, handles: result.handles, directoryHandle: root });
+      const completed = await finishScan({ kind: 'folder', name: root.name, files: result.files, handles: result.handles, directoryHandle: root });
+      end(completed);
     } catch (caught) {
       if (!(caught instanceof DOMException && caught.name === 'AbortError')) setError(caught instanceof Error ? caught.message : 'Could not read that folder.');
     } finally {
-      end();
+      if (abortRef.current?.signal.aborted) setBusy(false);
     }
   };
 
@@ -147,12 +193,38 @@ export default function ScanningApp() {
       });
       setProgress({ phase: 'discovering', currentFile: '', processedFiles: selected.length, totalFiles: selected.length, processedBytes: 0, totalBytes: 0 });
       const result = await scanFolderFiles(inputs, { deepDependencies, signal: abortRef.current?.signal, onProgress: setProgress });
-      finishScan({ kind: 'folder', name: root, files: result.files, webkitFallback: true });
+      const completed = await finishScan({ kind: 'folder', name: root, files: result.files, webkitFallback: true });
+      end(completed);
     } catch (caught) {
       if (!(caught instanceof DOMException && caught.name === 'AbortError')) setError(caught instanceof Error ? caught.message : 'Could not read that folder.');
     } finally {
-      end();
+      if (abortRef.current?.signal.aborted) setBusy(false);
     }
+  };
+
+  const chooseProjectFolder = () => {
+    const picker = (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker;
+    if (typeof picker === 'function') {
+      void pickDirectoryHandle();
+      return;
+    }
+
+    const input = document.createElement('input');
+    if ('webkitdirectory' in input) {
+      folderInput.current?.click();
+      return;
+    }
+
+    setError('This browser does not support local folder selection. Open a ZIP archive instead.');
+  };
+
+  const scanAnotherProject = () => {
+    setReport(null);
+    setSource(null);
+    setComparison(null);
+    setCompletedScan(null);
+    setName('');
+    chooseProjectFolder();
   };
 
   const scanZip = async (file: File, previous: Report | null = null) => {
@@ -162,11 +234,12 @@ export default function ScanningApp() {
       setProgress({ phase: 'discovering', currentFile: file.name, processedFiles: 0, totalFiles: 0, processedBytes: 0, totalBytes: 0 });
       const files = await readProjectZip(file, { deepDependencies, signal: abortRef.current?.signal, onProgress: setProgress });
       setProgress((current) => ({ ...current, phase: 'analyzing', currentFile: 'Analyzing file contents', processedFiles: files.length, totalFiles: files.length }));
-      finishScan({ kind: 'zip', name: file.name.replace(/\.zip$/i, ''), files, zipFile: file }, previous);
+      const completed = await finishScan({ kind: 'zip', name: file.name.replace(/\.zip$/i, ''), files, zipFile: file }, previous);
+      end(completed);
     } catch (caught) {
       if (!(caught instanceof DOMException && caught.name === 'AbortError')) setError(caught instanceof Error ? caught.message : 'Could not safely read this ZIP.');
     } finally {
-      end();
+      if (abortRef.current?.signal.aborted) setBusy(false);
     }
   };
 
@@ -195,17 +268,20 @@ export default function ScanningApp() {
           const discovered = await discoverFolderFiles(root, abortRef.current?.signal, (count, current) =>
             setProgress({ phase: 'discovering', currentFile: current, processedFiles: count, totalFiles: count, processedBytes: 0, totalBytes: 0 }));
           const result = await scanFolderFiles(discovered, { deepDependencies, signal: abortRef.current?.signal, onProgress: setProgress });
-          finishScan({ kind: 'folder', name: source.name, files: result.files, handles: result.handles, directoryHandle: root }, report);
+          const completed = await finishScan({ kind: 'folder', name: source.name, files: result.files, handles: result.handles, directoryHandle: root }, report);
+          end(completed);
         } catch (caught) {
           if (!(caught instanceof DOMException && caught.name === 'AbortError')) setError(caught instanceof Error ? caught.message : 'Could not rescan that folder.');
-        } finally { end(); }
+        }
       })();
+    } else if (source.webkitFallback) {
+      setError('Firefox folder reselection is required. Choose project folder again and select the same folder; browser input cannot retain folder access for rescan.');
     }
   };
 
   const applyFolderFix = async (finding: Finding) => {
     if (!source?.directoryHandle || !source.handles) {
-      setRemediationMessage('Directory handle access is unavailable. Use a Chromium folder picker or apply this change manually.');
+      setRemediationMessage('One-click folder fixes require retained folder access. Apply this change manually or scan a ZIP copy.');
       return;
     }
     const proposed = safeGitignoreChange(finding, source.files);
@@ -311,29 +387,46 @@ export default function ScanningApp() {
           <h1 className="max-w-2xl font-display text-3xl font-bold text-[#F8FAFC] sm:text-5xl">Check your project before it goes on GitHub</h1>
           <p className="mt-4 max-w-2xl text-[#CBD5E1]">Select a local project folder or ZIP archive. RepoReady checks files locally for possible secrets, missing files and build problems.</p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
-            {typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function' && (
-              <button onClick={() => void pickDirectoryHandle()} disabled={busy} className="min-h-[44px] rounded-xl bg-cyan-400 px-5 font-semibold text-[#07111F] disabled:opacity-60">Choose folder (retained access)</button>
-            )}
-            <button onClick={() => folderInput.current?.click()} disabled={busy} className="min-h-[44px] rounded-xl border border-cyan-300 px-5 font-semibold text-[#E2E8F0] disabled:opacity-60">Folder fallback</button>
+            <button onClick={chooseProjectFolder} disabled={busy} className="min-h-[44px] rounded-xl bg-cyan-400 px-5 font-semibold text-[#07111F] disabled:opacity-60">Choose project folder</button>
             <button onClick={() => zipInput.current?.click()} disabled={busy} className="min-h-[44px] rounded-xl border border-cyan-300 px-5 font-semibold text-[#E2E8F0] disabled:opacity-60">Open ZIP file</button>
-            <label className="flex items-center gap-2 text-sm text-[#CBD5E1]"><input type="checkbox" checked={deepDependencies} onChange={(event) => setDeepDependencies(event.target.checked)} /> Opt-in dependency text scan</label>
             <input ref={folderInput} type="file" className="hidden" onChange={onFolderFallback} aria-label="Select project folder" {...({ webkitdirectory: '', directory: '', multiple: true } as object)} />
             <input ref={zipInput} type="file" accept=".zip,application/zip" className="hidden" onChange={onZip} aria-label="Open ZIP file" />
           </div>
+          <details className="mt-3 max-w-2xl text-sm text-[#CBD5E1]">
+            <summary className="cursor-pointer font-semibold text-[#CBD5E1]">Advanced options</summary>
+            <label className="mt-3 flex items-start gap-2">
+              <input type="checkbox" checked={deepDependencies} onChange={(event) => setDeepDependencies(event.target.checked)} />
+              <span><strong className="text-[#F8FAFC]">Scan installed dependencies (advanced)</strong><br />Includes supported text files in dependency folders (for example node_modules, vendor, and similar installed-package directories). This can increase scan time and may produce package-generated findings.</span>
+            </label>
+          </details>
           {error && <p role="alert" className="mt-3 text-red-300">{error}</p>}
         </section>
 
         {busy && (
           <section aria-live="polite" className="rounded-2xl border border-cyan-300/30 bg-navy-800/70 p-5">
             <div className="flex items-start justify-between gap-3">
-              <div><p className="font-display text-lg font-semibold text-[#F8FAFC]">{progress.phase === 'discovering' ? 'Discovering files' : progress.phase === 'reading' ? 'Reading files' : 'Analyzing contents'}</p><p className="mt-1 break-all text-sm text-[#CBD5E1]">{progress.currentFile || 'Preparing work'}</p></div>
+              <div><p className="font-display text-lg font-semibold text-[#F8FAFC]">{progress.phase === 'discovering' ? 'Discovering files' : progress.phase === 'reading' ? 'Reading files' : progress.phase === 'analyzing' ? 'Analyzing contents' : 'Complete'}</p><p className="mt-1 break-all text-sm text-[#CBD5E1]">{progress.currentFile || 'Preparing work'}</p></div>
               <button onClick={cancel} className="rounded-lg border border-slate-500 px-3 py-2 text-sm">Cancel</button>
             </div>
             <div className="mt-4 h-3 overflow-hidden rounded-full bg-navy-950"><div className="h-full bg-cyan-400 transition-[width]" style={{ width: `${percent}%` }} /></div>
-            <div className="mt-2 flex flex-wrap justify-between gap-2 text-sm text-[#CBD5E1]"><span>{percent}% · {progress.processedFiles}/{progress.totalFiles || '—'} files</span><span>{(elapsed / 1000).toFixed(1)}s elapsed</span></div>
+            <div className="mt-2 flex flex-wrap justify-between gap-2 text-sm text-[#CBD5E1]"><span>{progress.phase === 'discovering' ? 'Discovery in progress' : `${percent}% · ${progress.processedFiles}/${progress.totalFiles || '—'} files`}</span><span>{(elapsed / 1000).toFixed(2)}s elapsed</span></div>
           </section>
         )}
         {cancelled && !busy && <p className="text-amber-200">Scan cancelled. No partial findings are shown.</p>}
+
+        {completedScan && !busy && (
+          <section className="rounded-2xl border border-emerald-300/30 bg-navy-800/60 p-5">
+            <div className="flex items-center justify-between gap-3"><h2 className="font-display text-lg font-semibold text-[#F8FAFC]">Scan complete</h2><strong>100%</strong></div>
+            <div className="mt-3 h-3 overflow-hidden rounded-full bg-navy-950"><div className="h-full w-full bg-emerald-400" /></div>
+            <div className="mt-3 grid gap-2 text-sm text-[#CBD5E1] sm:grid-cols-3">
+              <span>{(completedScan.elapsedMs / 1000).toFixed(2)}s elapsed</span>
+              <span>{completedScan.discovered} files discovered</span>
+              <span>{completedScan.fullyScanned} fully scanned</span>
+              <span>{completedScan.excludedUnreadable} excluded or unreadable</span>
+              <span>{completedScan.bytesExamined.toLocaleString()} bytes examined</span>
+            </div>
+          </section>
+        )}
 
         <aside role="note" className="rounded-2xl border border-amber-300/40 bg-amber-300/10 p-5">
           <p className="font-display font-semibold text-[#F8FAFC]">This is a screening tool, not a security audit</p>
@@ -345,19 +438,30 @@ export default function ScanningApp() {
         {report && source && !busy && (
           <section className="space-y-5">
             <div className="rounded-2xl border border-slate-500 bg-navy-800/60 p-5">
-              <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-cyan-300">Latest scan</p><h2 className="mt-1 break-all font-display text-xl font-semibold text-[#F8FAFC]">{name}</h2></div><div className="flex gap-2"><button onClick={rescan} disabled={source.kind === 'folder' && !source.directoryHandle} className="rounded-xl border border-cyan-300 px-4 py-2 font-semibold disabled:opacity-50">Rescan</button><button onClick={download} className="rounded-xl border border-cyan-300 px-4 py-2 font-semibold">Export checklist</button></div></div>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div><p className="text-xs font-semibold uppercase tracking-widest text-cyan-300">Scan summary</p><h2 className="mt-1 break-all font-display text-xl font-semibold text-[#F8FAFC]">{name}</h2></div>
+                <div className="flex gap-2">
+                  <button onClick={rescan} disabled={source.kind === 'folder' && !source.directoryHandle && !source.webkitFallback} className="rounded-xl border border-cyan-300 px-4 py-2 font-semibold disabled:opacity-50">Rescan</button>
+                  <button onClick={scanAnotherProject} className="rounded-xl border border-slate-500 px-4 py-2 font-semibold">Scan another project</button>
+                </div>
+              </div>
               <p className="mt-3 text-sm text-[#CBD5E1]">{report.totalFiles} selected · {report.scanned} fully scanned · {report.metadataOnly} metadata-only · {report.unreadable} unreadable · {report.skippedDeps} dependency/generated excluded.</p>
+              {source.webkitFallback && navigator.userAgent.includes('Firefox') && <p className="mt-3 rounded-lg border border-amber-300/40 p-3 text-sm text-amber-100">Firefox cannot retain folder access for Rescan. Choose project folder again and reselect the same folder, or use a ZIP for repeatable rescans.</p>}
               <details className="mt-3 text-sm text-[#CBD5E1]"><summary className="cursor-pointer font-semibold text-[#F8FAFC]">File inventory and exclusions</summary><div className="mt-2 max-h-64 space-y-1 overflow-auto">{source.files.map((file) => <div key={file.path} className="break-all border-t border-slate-700 py-1"><strong>{file.path}</strong> · {file.scanState ?? 'metadata-only'} · {file.exclusionReason ?? 'Read successfully'}</div>)}</div></details>
             </div>
 
-            {comparison && comparisonIds && <section className="grid gap-3 sm:grid-cols-3"><div className="rounded-xl border border-emerald-300/30 p-4"><strong className="block text-2xl">{comparisonIds.resolved.length}</strong>Resolved</div><div className="rounded-xl border border-amber-300/30 p-4"><strong className="block text-2xl">{comparisonIds.remaining.length}</strong>Remaining</div><div className="rounded-xl border border-sky-300/30 p-4"><strong className="block text-2xl">{comparisonIds.newIds.length}</strong>New</div></section>}
+            <section>
+              <h2 className="font-display text-xl font-semibold text-[#F8FAFC]">Findings</h2>
+              <p className="mt-1 text-sm text-[#CBD5E1]">{report.findings.length} findings in this scan.</p>
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">{(['all', ...SEVERITIES] as const).map((item) => <button key={item} onClick={() => setFilter(item)} className={`rounded-xl border px-3 py-2 text-left ${filter === item ? 'border-cyan-300 bg-cyan-300/10' : 'border-slate-600'}`}><strong className="block text-lg">{item === 'all' ? report.findings.length : counts[item]}</strong>{item === 'all' ? 'All' : item}</button>)}</div>
+            </section>
+
+            {comparison && comparisonIds && <section><h2 className="font-display text-xl font-semibold text-[#F8FAFC]">Verify corrections</h2><div className="mt-3 grid gap-3 sm:grid-cols-3"><div className="rounded-xl border border-emerald-300/30 p-4"><strong className="block text-2xl">{comparisonIds.resolved.length}</strong>Resolved</div><div className="rounded-xl border border-amber-300/30 p-4"><strong className="block text-2xl">{comparisonIds.remaining.length}</strong>Remaining</div><div className="rounded-xl border border-sky-300/30 p-4"><strong className="block text-2xl">{comparisonIds.newIds.length}</strong>New</div></div></section>}
 
             {remediationMessage && <p role="status" className="rounded-xl border border-cyan-300/30 bg-cyan-300/5 p-3 text-sm text-[#CBD5E1]">{remediationMessage}</p>}
-            {source.kind === 'zip' && zipCorrected && <div className="flex flex-wrap gap-2"><button onClick={rescanCorrectedZip} className="rounded-xl bg-cyan-400 px-4 py-2 font-semibold text-navy-950">Rescan corrected ZIP</button><button onClick={downloadCorrectedZip} className="rounded-xl border border-cyan-300 px-4 py-2">Download corrected ZIP</button></div>}
+            {source.kind === 'zip' && zipCorrected && <section><h2 className="font-display text-xl font-semibold text-[#F8FAFC]">Verify corrections</h2><p className="mt-1 text-sm text-[#CBD5E1]">Rescan the corrected copy to compare before and after findings, then download it if desired.</p><div className="mt-3 flex flex-wrap gap-2"><button onClick={rescanCorrectedZip} className="rounded-xl bg-cyan-400 px-4 py-2 font-semibold text-navy-950">Rescan corrected ZIP</button><button onClick={downloadCorrectedZip} className="rounded-xl border border-cyan-300 px-4 py-2">Download corrected ZIP</button></div></section>}
 
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">{(['all', ...SEVERITIES] as const).map((item) => <button key={item} onClick={() => setFilter(item)} className={`rounded-xl border px-3 py-2 text-left ${filter === item ? 'border-cyan-300 bg-cyan-300/10' : 'border-slate-600'}`}><strong className="block text-lg">{item === 'all' ? report.findings.length : counts[item]}</strong>{item === 'all' ? 'All' : item}</button>)}</div>
-
-            <h3 className="font-display text-xl font-semibold">Remediation workspace</h3>
+            <h2 className="font-display text-xl font-semibold">Review fixes</h2>
             {(filter === 'all' ? report.findings : report.findings.filter((finding) => finding.severity === filter)).map((finding) => {
               const proposed = safeGitignoreChange(finding, source.files);
               return <article key={finding.id} className="rounded-2xl border border-slate-500 bg-navy-800/60 p-5">

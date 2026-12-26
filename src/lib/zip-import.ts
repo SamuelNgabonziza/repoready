@@ -7,7 +7,7 @@ export const MAX_ZIP_SCAN_BYTES = MAX_TOTAL_TEXT_BYTES;
 export const MAX_ZIP_UNCOMPRESSED_BYTES = 500 * 1024 * 1024;
 
 export interface ScanProgress {
-  phase: 'discovering' | 'reading' | 'analyzing';
+  phase: 'discovering' | 'reading' | 'analyzing' | 'complete';
   currentFile: string;
   processedFiles: number;
   totalFiles: number;
