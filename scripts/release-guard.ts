@@ -1,13 +1,14 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
-import { evaluateRelease, renderReleaseMarkdown, type Readiness, type ReleaseEvidence } from '../src/lib/release-guard.ts';
+import { evaluateRelease, renderReleaseMarkdown, type MonitoringTelemetry, type Readiness, type ReleaseEvidence } from '../src/lib/release-guard.ts';
 
 interface EvidenceInput {
   deploymentId?: unknown;
   deploymentStatus?: unknown;
   deployedCommit?: unknown;
   readiness?: unknown;
+  monitoringTelemetry?: unknown;
   diagnosticSummary?: unknown;
   deploymentUrl?: unknown;
 }
@@ -43,12 +44,16 @@ function asText(value: unknown): string | null {
 
 function makeEvidence(candidateCommit: string | null, input: EvidenceInput | null): ReleaseEvidence {
   const readiness = input?.readiness === 'healthy' || input?.readiness === 'unhealthy' ? input.readiness as Readiness : null;
+  const monitoringTelemetry = input?.monitoringTelemetry === 'available' || input?.monitoringTelemetry === 'unavailable'
+    ? input.monitoringTelemetry as MonitoringTelemetry
+    : null;
   return {
     candidateCommit,
     deploymentId: asText(input?.deploymentId),
     deploymentStatus: asText(input?.deploymentStatus),
     deployedCommit: asText(input?.deployedCommit),
     readiness,
+    monitoringTelemetry,
     diagnosticSummary: asText(input?.diagnosticSummary),
     deploymentUrl: asText(input?.deploymentUrl),
   };

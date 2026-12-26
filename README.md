@@ -65,7 +65,7 @@ npm run release:verify -- --evidence ../deployxa-evidence.json
 
 Reports are written to `artifacts/release-guard/release-guard.md` and `artifacts/release-guard/release-guard.json`. The candidate commit comes from the clean local `HEAD`; the deployment ID, status, readiness, deployed revision, optional URL, and short diagnostic summary come from the evidence file. Common credential patterns are redacted and summary text is capped at 500 characters. Do not supply raw logs: redaction is defense in depth, not a complete secret detector.
 
-`Ready` requires a successful recognized terminal status, healthy readiness, a deployment ID, a non-empty diagnostic summary, and an exposed deployed revision matching the tested commit. `Blocked` means an explicit failure/unhealthy result or a revision mismatch. Missing, unrecognized, or unavailable telemetry, including an unavailable tested revision, is `Not verified`. Ready exits 0; Blocked and Not verified exit nonzero.
+`Ready` requires a successful recognized terminal status, healthy readiness, a deployment ID, a non-empty diagnostic summary, and an exposed deployed revision matching the tested commit. `Blocked` means an explicit failure/unhealthy result or a revision mismatch. Missing, unrecognized, or unavailable required evidence, including an unavailable tested revision, is `Not verified`. Monitoring telemetry is reported separately as available, unavailable, or not checked; it is never inferred from successful deployment health. Ready exits 0; Blocked and Not verified exit nonzero.
 
 ### Observed Deployxa evidence (2026-12-26)
 
@@ -77,9 +77,9 @@ Reports are written to `artifacts/release-guard/release-guard.md` and `artifacts
 - Free plan quota: 1 of 3 projects used, 2 project slots available. Preview deployments are enabled on the existing project. Shared CPU, 512 MB per-container memory and a single concurrent build remain plan limits; available project slots do not guarantee spare compute.
 - The run wrote the actual telemetry to ignored local files under `artifacts/release-guard/`; see the [Markdown report](artifacts/release-guard/release-guard.md) and [JSON report](artifacts/release-guard/release-guard.json). Raw log content and credentials are not included.
 
-Staging proposal: create a separate staging project linked to `feature/repoready-release-guard` after this worktree is committed and that branch is pushed. Two free project slots are currently available, but shared compute limits apply. No staging project has been created and no deployment has been triggered. Approval is required before either action.
+Staging proposal: create a separate staging project linked to `feature/repoready-release-guard`. Two free project slots are currently available, but shared compute limits apply. The read-only MCP cannot create projects, so no standalone `repoready-staging` project exists. Pushing the branch triggered an automatic preview deployment on the existing `repoready` project (`isPreview: true`); that preview is not a separate staging project or a production promotion. Create the requested project through the Deployxa dashboard. No project configuration was changed and no production deployment or rollback occurred.
 
-Generated reports are local artifacts and ignored by Git. No staging project has been provisioned, no candidate has been deployed, and production configuration or deployments have not been changed.
+Generated reports are local artifacts and ignored by Git. The automatic feature preview does not alter the configured production branch (`main`) or promote the preview.
 
 ## Tests
 

@@ -110,12 +110,16 @@ const releaseEvidence = {
   deploymentStatus: 'Ready',
   deployedCommit: 'abc1234',
   readiness: 'healthy' as const,
+  monitoringTelemetry: 'unavailable' as const,
   diagnosticSummary: 'Health checks passed; no failures reported.',
   deploymentUrl: 'https://candidate.deployxa.online',
 };
 const readyRelease = evaluateRelease(releaseEvidence, '2026-12-26T00:00:00.000Z');
 assert.equal(readyRelease.outcome, 'Ready', 'complete healthy matching evidence is ready');
+assert.equal(readyRelease.monitoringTelemetry, 'unavailable', 'missing monitoring is reported separately from release readiness');
 assert.ok(renderReleaseMarkdown(readyRelease).includes('Outcome: Ready'));
+assert.ok(renderReleaseMarkdown(readyRelease).includes('Monitoring telemetry: unavailable'));
+assert.equal(evaluateRelease({ ...releaseEvidence, monitoringTelemetry: undefined }).monitoringTelemetry, 'not checked');
 
 assert.equal(evaluateRelease({ ...releaseEvidence, deploymentStatus: 'Failed' }).outcome, 'Blocked', 'failed deployment is blocked');
 assert.equal(evaluateRelease({ ...releaseEvidence, deployedCommit: 'def4567' }).outcome, 'Blocked', 'revision mismatch is blocked');

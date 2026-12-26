@@ -1,5 +1,6 @@
 export type ReleaseOutcome = 'Ready' | 'Blocked' | 'Not verified';
 export type Readiness = 'healthy' | 'unhealthy' | null;
+export type MonitoringTelemetry = 'available' | 'unavailable' | 'not checked';
 
 export interface ReleaseEvidence {
   candidateCommit: string | null;
@@ -7,6 +8,7 @@ export interface ReleaseEvidence {
   deploymentStatus: string | null;
   deployedCommit: string | null;
   readiness: Readiness;
+  monitoringTelemetry?: MonitoringTelemetry | null;
   diagnosticSummary: string | null;
   deploymentUrl?: string | null;
 }
@@ -22,6 +24,7 @@ export interface ReleaseReport {
     url: string | null;
   };
   readiness: Readiness;
+  monitoringTelemetry: MonitoringTelemetry;
   diagnosticSummary: string;
   reasons: string[];
 }
@@ -119,6 +122,9 @@ export function evaluateRelease(evidence: ReleaseEvidence, generatedAt = new Dat
       url: safeDeploymentUrl(evidence.deploymentUrl),
     },
     readiness: evidence.readiness,
+    monitoringTelemetry: evidence.monitoringTelemetry === 'available' || evidence.monitoringTelemetry === 'unavailable'
+      ? evidence.monitoringTelemetry
+      : 'not checked',
     diagnosticSummary: redactDiagnosticSummary(evidence.diagnosticSummary),
     reasons,
   };
@@ -138,6 +144,7 @@ export function renderReleaseMarkdown(report: ReleaseReport): string {
     `- Deployment status: ${report.deployment.status ?? 'Not available'}`,
     `- Deployed commit: ${report.deployment.deployedCommit ?? 'Not available'}`,
     `- Readiness: ${report.readiness ?? 'Not available'}`,
+    `- Monitoring telemetry: ${report.monitoringTelemetry}`,
     `- Deployment link: ${deploymentLink}`,
     '',
     '## Diagnostics',
