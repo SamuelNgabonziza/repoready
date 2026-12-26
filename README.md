@@ -9,8 +9,8 @@ A pre-publish checklist for students putting a project on GitHub. Pick a project
 RepoReady is a **screening tool, not a complete security audit**.
 
 - It uses pattern matching, so it misses secrets with unusual formats and may flag harmless values.
-- It only reads text files up to 512 KB. Larger files and binaries are skipped.
-- Dependency and build folders (`node_modules`, `.git`, `dist`, `build`, `.next`, `venv`, and similar) are ignored.
+- Eligible source/config text is bounded to 8 MiB per file and 50 MiB of text per scan. Larger text files may remain metadata-only rather than fully scanned.
+- Dependencies, build/cache and VCS folders are metadata-only unless dependency deep scan is explicitly enabled and supported text checks pass safety limits.
 - It scans selected local files only, not Git history. A secret committed earlier stays exposed until you rotate it.
 - A clean result does not mean your project is safe.
 
@@ -21,6 +21,14 @@ RepoReady is a **screening tool, not a complete security audit**.
 - Missing README, `.gitignore`, LICENSE, `.env.example`
 - `.gitignore` missing `.env` or `node_modules`
 - `package.json` problems: invalid JSON, no build/dev script, no name, no lockfile; missing `tsconfig.json` for TypeScript
+
+## Scanner and remediation
+
+The main screen inventories every selected file and reports fully scanned, metadata-only and unreadable files with reasons. Folder fallback and ZIP input run locally with real discovery/read progress, elapsed time and cancellation. Supported text/source/config files above the former 512 KB limit are eligible up to 8 MiB per file and 50 MiB aggregate text. Binary detection, dependency/generated exclusions, unreadable files and ZIP safety limits are shown rather than claimed as scans.
+
+Chromium browsers with directory-handle access can retain read access for Rescan and request write permission only when applying a reviewed folder fix. Unsupported browsers use an ordinary folder fallback. ZIP fixes are prepared as an in-memory copy, rescanned, and offered as a corrected ZIP download while unchanged entries are preserved; this is bounded and not intended for encrypted ZIPs or archives beyond the safety limits.
+
+Safe `.gitignore` additions can be reviewed and applied. Secret deletion, lockfile creation and risky edits are never automated; those findings provide manual instructions. Before/after summaries distinguish resolved, remaining and new finding IDs.
 
 ## Built-in samples
 
@@ -83,7 +91,7 @@ Generated reports are local artifacts and ignored by Git. The automatic feature 
 
 ## Tests
 
-`npm test` covers detection of known secret formats, false positives (placeholders, environment-variable references, identifiers), redaction (no secret value in the report or the Markdown export), ignored dependency folders, oversized files, the clean sample, and release report success, failure, revision mismatch, unavailable telemetry and diagnostic redaction.
+`npm test` covers detection of known secret formats, false positives (placeholders, environment-variable references, identifiers), redaction (no secret value in the report or the Markdown export), ignored dependency folders, oversized files, the clean sample, release report success/failure/mismatch/unavailable telemetry, folder inventory, and ZIP correction/rescan. Browser pointer/OS automation is not bundled; local folder/ZIP demonstrations run through the test suite and the local page-load smoke check.
 
 ## Publish to GitHub
 

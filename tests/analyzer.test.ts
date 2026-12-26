@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
-import { analyze, matchSecret, toMarkdown } from '../src/lib/analyzer.ts';
+import { analyze, matchSecret, shouldReadText, toMarkdown } from '../src/lib/analyzer.ts';
 import { evaluateRelease, renderReleaseMarkdown } from '../src/lib/release-guard.ts';
-import { readProjectZip } from '../src/lib/zip-import.ts';
+import { createZipWithTextChanges, readProjectZip } from '../src/lib/zip-import.ts';
+import { scanFolderFiles } from '../src/lib/folder-scan.ts';
 import { buildSample, buildCleanSample } from '../src/lib/sample.ts';
 
 const ids = (files: Parameters<typeof analyze>[0]) => analyze(files).findings.map((f) => f.id);
@@ -78,7 +79,7 @@ await zipWriter.add('student-project/.env', new TextReader(`API_TOKEN=${zipToken
 await zipWriter.add('student-project/src/config.js', new TextReader(`const password = "${zipPassword}";\n`));
 await zipWriter.add('student-project/node_modules/ignored.js', new TextReader(`const password = "${ignoredZipPassword}";`));
 await zipWriter.add('student-project/assets/image.png', new Uint8ArrayReader(new Uint8Array([137, 80, 78, 71, 0])));
-await zipWriter.add('student-project/assets/oversized.txt', new TextReader('x'.repeat(512 * 1024 + 1)));
+await zipWriter.add('student-project/assets/oversized.txt', new TextReader('x'.repeat(8 * 1024 * 1024 + 1)));
 const zipBlob = await zipWriter.close();
 const zipReport = analyze(await readProjectZip(zipBlob));
 const zipIds = zipReport.findings.map((finding) => finding.id);
@@ -100,9 +101,18 @@ assert.equal(sourceOnlyFiles[0].path, 'src/index.js', 'source-only ZIP paths are
 const skippedFixtureValue = 'zXq9Lm2Rt8VwPa4k';
 const skipped = analyze([
   { path: 'node_modules/x/a.js', size: 40, content: `const password = "${skippedFixtureValue}";` },
-  { path: 'big.js', size: 600 * 1024 },
+  { path: 'big.js', size: 9 * 1024 * 1024, scanState: 'metadata-only', exclusionReason: 'Per-file limit' },
 ]);
 assert.ok(!skipped.findings.some((f) => f.id.startsWith('secret-')));
+assert.equal(skipped.totalFiles, 2);
+assert.equal(skipped.metadataOnly, 2);
+assert.equal(skipped.skippedDeps, 1);
+assert.ok(shouldReadText('src/large-config.ts', 600 * 1024), 'readable source files above the previous 512 KB cap are eligible');
+
+const dependencyValue = 'DeepDependencySecret' + '99887766';
+const dependencyFile = [{ path: `node_modules/pkg/config.js`, size: 50, content: `const token = "${dependencyValue}";` }];
+assert.equal(analyze(dependencyFile).findings.some((finding) => finding.id === 'secret-generic'), false, 'dependency scan is off by default');
+assert.equal(analyze(dependencyFile, { deepDependencies: true }).findings.some((finding) => finding.id === 'secret-generic'), true, 'opt-in dependency scan analyzes dependency text');
 
 const releaseEvidence = {
   candidateCommit: 'abc1234',
@@ -129,5 +139,27 @@ const privateDiagnostic = 'Build failed for token=do-not-export with Bearer abc1
 const diagnosticReport = evaluateRelease({ ...releaseEvidence, diagnosticSummary: privateDiagnostic });
 assert.ok(!JSON.stringify(diagnosticReport).includes('do-not-export'), 'diagnostic credentials are redacted from JSON');
 assert.ok(!renderReleaseMarkdown(diagnosticReport).includes('abc123 and a private detail'), 'diagnostic credentials are redacted from Markdown');
+
+// Folder scan end-to-end: every selected file is accounted for and real text is read.
+const folderConfig = new File(['const apiKey = process.env.API_KEY;\n'], 'config.ts', { type: 'text/plain' });
+const folderImage = new File([new Uint8Array([137, 80, 78, 71, 0])], 'image.png', { type: 'image/png' });
+const folderResult = await scanFolderFiles([
+  { path: 'config.ts', file: folderConfig },
+  { path: 'image.png', file: folderImage },
+]);
+assert.equal(folderResult.files.length, 2, 'folder demo accounts for every selected file');
+assert.equal(folderResult.files.find((file) => file.path === 'config.ts')?.scanState, 'scanned');
+assert.equal(folderResult.files.find((file) => file.path === 'image.png')?.scanState, 'metadata-only');
+
+// ZIP correction end-to-end: replace one text entry, preserve unchanged entries, then rescan.
+const correctionWriter = new ZipWriter(new BlobWriter());
+await correctionWriter.add('README.md', new TextReader('# Demo\n'));
+await correctionWriter.add('.gitignore', new TextReader('dist/\n'));
+await correctionWriter.add('unchanged.txt', new TextReader('keep me'));
+const correctionSource = await correctionWriter.close();
+const correctedZip = await createZipWithTextChanges(correctionSource, new Map([['.gitignore', 'dist/\n.env\n.env.*\n!.env.example\nnode_modules/\n']]));
+const correctedFiles = await readProjectZip(correctedZip);
+assert.equal(correctedFiles.find((file) => file.path === '.gitignore')?.content, 'dist/\n.env\n.env.*\n!.env.example\nnode_modules/\n');
+assert.equal(correctedFiles.find((file) => file.path === 'unchanged.txt')?.content, 'keep me');
 
 console.log('All analyzer tests passed');

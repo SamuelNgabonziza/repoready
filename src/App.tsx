@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import ScanningApp from './ScanningApp';
 import {
   analyze, shouldReadText, isIgnoredPath, toMarkdown, SEVERITIES,
   type Report, type ProjectFile, type Severity,
@@ -19,7 +20,7 @@ interface ScanSnapshot {
   manuallyChecked: Set<string>;
 }
 
-export default function App() {
+function LegacyApp() {
   const [report, setReport] = useState<Report | null>(null);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -360,4 +361,8 @@ export default function App() {
       </footer>
     </div>
   );
+}
+
+export default function App() {
+  return <ScanningApp />;
 }

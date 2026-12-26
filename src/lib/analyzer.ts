@@ -4,6 +4,8 @@ export interface ProjectFile {
   path: string;
   size: number;
   content?: string;
+  scanState?: 'scanned' | 'metadata-only' | 'unreadable';
+  exclusionReason?: string;
 }
 
 export interface Location {
@@ -22,13 +24,17 @@ export interface Finding {
 
 export interface Report {
   findings: Finding[];
+  totalFiles: number;
   scanned: number;
+  metadataOnly: number;
+  unreadable: number;
   skippedDeps: number;
   skippedLarge: number;
   skippedBinary: number;
 }
 
-export const MAX_TEXT_BYTES = 512 * 1024;
+export const MAX_TEXT_BYTES = 8 * 1024 * 1024;
+export const MAX_TOTAL_TEXT_BYTES = 50 * 1024 * 1024;
 
 export const IGNORED_DIRS = [
   'node_modules', '.git', 'dist', 'build', '.next', '.nuxt', '.venv', 'venv',
@@ -40,6 +46,10 @@ const TEXT_EXT = /\.(txt|md|json|jsonc|js|jsx|mjs|cjs|ts|tsx|py|rb|go|java|kt|ph
 export function isIgnoredPath(path: string): boolean {
   const parts = path.split('/');
   return parts.slice(0, -1).some((p) => IGNORED_DIRS.includes(p));
+}
+
+export function isDependencyPath(path: string): boolean {
+  return path.split('/').slice(0, -1).some((part) => ['node_modules', 'vendor', 'venv', '.venv', 'Pods'].includes(part));
 }
 
 export function shouldReadText(path: string, size: number): boolean {
@@ -90,12 +100,12 @@ const KEY_FILE = /(^id_(rsa|dsa|ecdsa|ed25519)$|\.(pem|p12|pfx|jks|keystore)$)/i
 
 const SEV_ORDER: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
-export function analyze(allFiles: ProjectFile[]): Report {
+export function analyze(allFiles: ProjectFile[], options: { deepDependencies?: boolean } = {}): Report {
   const findings: Finding[] = [];
-  const skippedDeps = allFiles.filter((f) => isIgnoredPath(f.path)).length;
-  const files = allFiles.filter((f) => !isIgnoredPath(f.path));
+  const files = allFiles.filter((f) => !isIgnoredPath(f.path) || (options.deepDependencies && isDependencyPath(f.path)));
+  const skippedDeps = allFiles.filter((f) => isIgnoredPath(f.path) && !(options.deepDependencies && isDependencyPath(f.path))).length;
   const skippedLarge = files.filter((f) => f.size > MAX_TEXT_BYTES).length;
-  const skippedBinary = files.filter((f) => f.content === undefined && f.size <= MAX_TEXT_BYTES).length;
+  const skippedBinary = files.filter((f) => f.content === undefined && f.size <= MAX_TEXT_BYTES && f.scanState !== 'unreadable').length;
   const add = (f: Finding) => findings.push(f);
   const paths = files.map((f) => f.path);
   const rootNames = files.filter((f) => !f.path.includes('/')).map((f) => f.path.toLowerCase());
@@ -126,7 +136,7 @@ export function analyze(allFiles: ProjectFile[]): Report {
   const byRule = new Map<string, { rule: Rule; locs: Map<string, number[]> }>();
   for (const f of files) {
     if (f.content === undefined) continue;
-    if (ENV_TEMPLATE.test(base(f.path)) || /\.(md|lock)$/i.test(f.path) || /package-lock\.json$/.test(f.path)) continue;
+    if (ENV_TEMPLATE.test(base(f.path))) continue;
     const lines = f.content.split(/\r?\n/);
     lines.forEach((line, i) => {
       const rule = matchSecret(line);
@@ -265,7 +275,18 @@ export function analyze(allFiles: ProjectFile[]): Report {
   }
 
   findings.sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity]);
-  return { findings, scanned: files.length, skippedDeps, skippedLarge, skippedBinary };
+  const scanned = files.filter((file) => file.content !== undefined).length;
+  const unreadable = allFiles.filter((file) => file.scanState === 'unreadable').length;
+  return {
+    findings,
+    totalFiles: allFiles.length,
+    scanned,
+    metadataOnly: allFiles.length - scanned - unreadable,
+    unreadable,
+    skippedDeps,
+    skippedLarge,
+    skippedBinary,
+  };
 }
 
 export const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low'];
